@@ -5,6 +5,10 @@
 // fetch karke uske meta tags nikaalega. Sirf "AI ka decision making" mock hai:
 // hum khud check karte hain ke message mein URL hai ya nahi, aur uske hisab se
 // tool ko manually trigger karte hain (jo real Claude khud karta, jab connected ho).
+//
+// TEST TRIGGERS (FE-08 error handling ke liye):
+//   "test:error"  → mid-stream failure simulate karta hai
+//   "test:429"    → rate limit error simulate karta hai
 
 import {
   createUIMessageStream,
@@ -31,6 +35,15 @@ function extractUrl(text: string): string | null {
   return match ? match[0] : null;
 }
 
+// Testing ke liye special trigger phrases — taake hum jaan-boojh kar
+// failure states dikha sakein (evaluation/recording ke liye)
+function checkTestTriggers(text: string): 'error' | 'ratelimit' | null {
+  const lower = text.toLowerCase();
+  if (lower.includes('test:error')) return 'error';
+  if (lower.includes('test:429')) return 'ratelimit';
+  return null;
+}
+
 export async function POST(req: Request) {
   const { messages }: { messages: UIMessage[] } = await req.json();
 
@@ -39,10 +52,27 @@ export async function POST(req: Request) {
     lastMessage?.parts?.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('') ?? '';
 
   const url = extractUrl(lastText);
+  const testTrigger = checkTestTriggers(lastText);
+
+  // ---- Rate limit simulate karo ----
+  if (testTrigger === 'ratelimit') {
+    return new Response(
+      JSON.stringify({ error: 'Rate limit exceeded. Please wait a moment and try again.' }),
+      { status: 429, headers: { 'Content-Type': 'application/json' } }
+    );
+  }
 
   const stream = createUIMessageStream({
     execute: async ({ writer }) => {
       const messageId = crypto.randomUUID();
+
+      // ---- Mid-stream error simulate karo ----
+      if (testTrigger === 'error') {
+        writer.write({ type: 'text-start', id: messageId });
+        writer.write({ type: 'text-delta', id: messageId, delta: 'Let me think about that' });
+        await new Promise((r) => setTimeout(r, 800));
+        throw new Error('Simulated mid-stream failure — the model connection was interrupted.');
+      }
 
       // ---- CASE 1: URL mila — tool call simulate karo ----
       if (url) {

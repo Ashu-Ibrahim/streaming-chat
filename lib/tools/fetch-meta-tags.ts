@@ -48,7 +48,7 @@ export async function fetchMetaTags(input: { url: string }): Promise<MetaTagsRes
 
   // Website ka HTML fetch karo (5 second timeout — hang na ho)
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
+  const timeout = setTimeout(() => controller.abort(), 10000);
 
   let html: string;
   try {

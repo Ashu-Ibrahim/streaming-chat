@@ -8,7 +8,13 @@ import remarkGfm from 'remark-gfm';
 
 export default function ChatPage() {
   const [input, setInput] = useState('');
-  const { messages, sendMessage, status, stop } = useChat();
+  const [lastUserMessage, setLastUserMessage] = useState('');
+
+  const { messages, sendMessage, status, stop, error, regenerate } = useChat({
+    onError: (err) => {
+      console.error('Chat error:', err);
+    },
+  });
 
   const isLoading = status === 'submitted' || status === 'streaming';
 
@@ -38,9 +44,23 @@ export default function ChatPage() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim() || isLoading) return;
+    setLastUserMessage(input);
     sendMessage({ text: input });
     setInput('');
     setIsPinnedToBottom(true);
+  };
+
+  const handleRetry = () => {
+    if (regenerate) {
+      regenerate();
+    } else if (lastUserMessage) {
+      sendMessage({ text: lastUserMessage });
+    }
+  };
+
+  const sendExample = (example: string) => {
+    setLastUserMessage(example);
+    sendMessage({ text: example });
   };
 
   return (
@@ -67,8 +87,31 @@ export default function ChatPage() {
         >
           <div className="max-w-3xl mx-auto space-y-5">
             {messages.length === 0 && (
-              <div className="text-center text-gray-500 mt-20">
-                <p className="text-sm">Say hi, or send a website URL to analyze 👋</p>
+              <div className="text-center mt-16 px-4">
+                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white text-lg font-bold mx-auto mb-4">
+                  AI
+                </div>
+                <h2 className="text-gray-200 text-sm font-medium mb-1.5">
+                  Start a conversation
+                </h2>
+                <p className="text-gray-500 text-xs mb-5">
+                  Ask me anything, or try analyzing a website below
+                </p>
+                <div className="flex flex-col gap-2 max-w-xs mx-auto">
+                  {[
+                    'https://github.com',
+                    'https://vercel.com',
+                    'How does streaming work?',
+                  ].map((example) => (
+                    <button
+                      key={example}
+                      onClick={() => sendExample(example)}
+                      className="text-left text-xs text-gray-300 bg-gray-800/60 hover:bg-gray-800 border border-gray-700 rounded-xl px-3.5 py-2.5 transition-colors"
+                    >
+                      {example}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -81,6 +124,26 @@ export default function ChatPage() {
                 <Avatar role="assistant" />
                 <div className="bg-gray-800 border border-gray-700 rounded-2xl rounded-bl-sm px-4 py-3 shadow-sm">
                   <TypingDots />
+                </div>
+              </div>
+            )}
+
+            {error && (
+              <div className="flex items-end gap-2 animate-message-in">
+                <Avatar role="assistant" />
+                <div className="border border-red-800 bg-red-950/30 rounded-2xl rounded-bl-sm px-4 py-3 max-w-[85%] sm:max-w-[75%]">
+                  <p className="text-xs font-medium text-red-300 mb-1">
+                    Something went wrong
+                  </p>
+                  <p className="text-xs text-red-400/80 mb-3">
+                    {parseErrorMessage(error.message)}
+                  </p>
+                  <button
+                    onClick={handleRetry}
+                    className="text-xs font-medium bg-red-900/60 hover:bg-red-900 text-red-200 px-3 py-1.5 rounded-full transition-colors"
+                  >
+                    ↻ Retry last message
+                  </button>
                 </div>
               </div>
             )}
@@ -228,7 +291,6 @@ function ToolCallCard({ part }: { part: any }) {
   const state = part.state;
 
   // ---- STATE 1: input-streaming ----
-  // Tool ko input mil raha hai — abhi decide ho raha hai kya karna hai
   if (state === 'input-streaming') {
     return (
       <div className="border border-gray-700 bg-gray-800/50 rounded-2xl rounded-bl-sm px-4 py-3 flex items-center gap-3 animate-pulse">
@@ -244,7 +306,6 @@ function ToolCallCard({ part }: { part: any }) {
   }
 
   // ---- STATE 2: input-available ----
-  // Poora input mil gaya, tool ab chal raha hai
   if (state === 'input-available') {
     return (
       <div className="border border-indigo-800 bg-indigo-950/40 rounded-2xl rounded-bl-sm px-4 py-3 flex items-center gap-3">
@@ -320,4 +381,23 @@ function MetaTagsResultCard({ result }: { result: any }) {
       </div>
     </div>
   );
+}
+
+// ============================================
+// Helpers
+// ============================================
+
+// Route handler kabhi kabhi raw JSON error bhejta hai (jaise 429 rate limit) —
+// ye function usay clean, readable message mein convert karta hai
+function parseErrorMessage(raw: string | undefined): string {
+  if (!raw) return "The response failed to complete. Your message wasn't lost.";
+
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed?.error) return parsed.error;
+  } catch {
+    // JSON nahi tha, raw text hi use karo
+  }
+
+  return raw;
 }
