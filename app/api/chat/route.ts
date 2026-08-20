@@ -1,49 +1,118 @@
 // app/api/chat/route.ts
 //
-// ⚠️ MOCK VERSION — abhi real Claude API call nahi ho rahi (billing setup nahi hai)
-// Jab credits available hon, is file ko "REAL VERSION" (neeche comment mein) se replace karna hai
+// ⚠️ MOCK MODE — abhi real Claude API call nahi ho rahi (billing setup nahi hai)
+// Lekin tool call REAL hai — agar tum URL bhejoge, ye asal mein us website ko
+// fetch karke uske meta tags nikaalega. Sirf "AI ka decision making" mock hai:
+// hum khud check karte hain ke message mein URL hai ya nahi, aur uske hisab se
+// tool ko manually trigger karte hain (jo real Claude khud karta, jab connected ho).
 
-import { createUIMessageStream, createUIMessageStreamResponse, type UIMessage } from 'ai';
+import {
+  createUIMessageStream,
+  createUIMessageStreamResponse,
+  type UIMessage,
+} from 'ai';
+import { fetchMetaTags } from '@/lib/tools/fetch-meta-tags';
 
 export const maxDuration = 30;
 
+// Generic (non-URL) fallback responses — pichle assignment jaisa
 const FAKE_RESPONSES = [
-  "Hey there! I'm currently running in **demo mode** since the API credits aren't set up yet, but this is exactly how streaming will look once it's connected. Notice how the text appears gradually — that's the same token-by-token effect you'll get from the real Claude API.",
-  "Great question! Let me walk you through this. First, we'd analyze the context. Then, we'd generate a thoughtful response. This mock stream simulates that exact behavior so you can perfect your UI, animations, and scroll handling before the real API is wired up.",
-  "I understand what you're asking. Here's a breakdown:\n\n1. This is a **mock streaming response**\n2. It simulates real token-by-token delivery\n3. Your UI, stop button, and auto-scroll all work exactly the same way\n\nOnce billing is set up, swap this file back and everything just works.",
-  "Good question! Under the hood, the server opens a stream connection and sends small chunks of text as they're generated — instead of waiting for the *whole* response and sending it all at once. The `useChat` hook on the client listens for these chunks and updates the UI in real time, which is what creates that typewriter effect you're seeing.",
-  "Sure, happy to explain! Streaming works by breaking the response into small pieces (called **tokens**) and sending each one to the browser as soon as it's ready, rather than waiting for the full answer. That's why you see text appear gradually instead of all at once — and why you can hit *Stop* mid-response.",
+  "Hey! I'm running in **demo mode** right now. Try sending me a website URL (like `https://example.com`) and I'll fetch its meta tags for you using a live tool call!",
+  "Hi there — I can analyze websites for you. Send me a URL and I'll pull its title, description, and preview image using a real tool.",
 ];
 
-// Har baar ek naya response chuno, lekin pichle wale se alag —
-// taake ek hi jawab baar baar repeat na ho
-let lastIndex = -1;
 function getRandomResponse() {
-  let index;
-  do {
-    index = Math.floor(Math.random() * FAKE_RESPONSES.length);
-  } while (index === lastIndex && FAKE_RESPONSES.length > 1);
-  lastIndex = index;
-  return FAKE_RESPONSES[index];
+  return FAKE_RESPONSES[Math.floor(Math.random() * FAKE_RESPONSES.length)];
+}
+
+// Message ke text mein URL dhundo (simple regex se)
+function extractUrl(text: string): string | null {
+  const match = text.match(/https?:\/\/[^\s]+/);
+  return match ? match[0] : null;
 }
 
 export async function POST(req: Request) {
   const { messages }: { messages: UIMessage[] } = await req.json();
 
-  const responseText = getRandomResponse();
-  const words = responseText.split(' ');
+  const lastMessage = messages[messages.length - 1];
+  const lastText =
+    lastMessage?.parts?.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('') ?? '';
+
+  const url = extractUrl(lastText);
 
   const stream = createUIMessageStream({
     execute: async ({ writer }) => {
       const messageId = crypto.randomUUID();
-      await new Promise((resolve) => setTimeout(resolve, 600));
-      writer.write({ type: 'text-start', id: messageId });
 
-      for (const word of words) {
-        writer.write({ type: 'text-delta', id: messageId, delta: word + ' ' });
-        await new Promise((resolve) => setTimeout(resolve, 40));
+      // ---- CASE 1: URL mila — tool call simulate karo ----
+      if (url) {
+        const toolCallId = crypto.randomUUID();
+
+        // Chhota sa intro text pehle
+        writer.write({ type: 'text-start', id: messageId });
+        writer.write({
+          type: 'text-delta',
+          id: messageId,
+          delta: `Let me look that up for you... `,
+        });
+        writer.write({ type: 'text-end', id: messageId });
+
+        // ---- STATE 1: input-streaming ----
+        // Tool ko input mil raha hai (jaise typing ho rahi ho)
+        writer.write({
+          type: 'tool-input-start',
+          toolCallId,
+          toolName: 'fetchMetaTags',
+        });
+
+        await new Promise((r) => setTimeout(r, 400)); // thoda delay, feel real
+
+        writer.write({
+          type: 'tool-input-delta',
+          toolCallId,
+          inputTextDelta: JSON.stringify({ url }),
+        });
+
+        // ---- STATE 2: input-available ----
+        // Poora input mil gaya, ab tool chalega
+        writer.write({
+          type: 'tool-input-available',
+          toolCallId,
+          toolName: 'fetchMetaTags',
+          input: { url },
+        });
+
+        await new Promise((r) => setTimeout(r, 300));
+
+        // ---- STATE 3 or 4: output-available / output-error ----
+        try {
+          const result = await fetchMetaTags({ url });
+          writer.write({
+            type: 'tool-output-available',
+            toolCallId,
+            output: result,
+          });
+        } catch (err) {
+          writer.write({
+            type: 'tool-output-error',
+            toolCallId,
+            errorText: err instanceof Error ? err.message : 'Something went wrong.',
+          });
+        }
+
+        return;
       }
 
+      // ---- CASE 2: No URL — normal fake text response ----
+      await new Promise((r) => setTimeout(r, 500));
+      const responseText = getRandomResponse();
+      const words = responseText.split(' ');
+
+      writer.write({ type: 'text-start', id: messageId });
+      for (const word of words) {
+        writer.write({ type: 'text-delta', id: messageId, delta: word + ' ' });
+        await new Promise((r) => setTimeout(r, 30));
+      }
       writer.write({ type: 'text-end', id: messageId });
     },
   });
@@ -53,12 +122,15 @@ export async function POST(req: Request) {
 
 /* 
   ==========================================
-  REAL VERSION (jab billing/credits ho jaye):
+  REAL VERSION (jab Claude billing ho jaye):
   ==========================================
-  
+  Is version mein Claude khud decide karega kab tool call karna hai —
+  humein manually URL detect karke trigger nahi karna padega.
+
   import { anthropic } from '@ai-sdk/anthropic';
-  import { streamText, convertToModelMessages, type UIMessage } from 'ai';
+  import { streamText, convertToModelMessages, tool, type UIMessage } from 'ai';
   import { AI_MODEL, MAX_TOKENS, SYSTEM_PROMPT } from '@/lib/ai-config';
+  import { fetchMetaTagsSchema, fetchMetaTags } from '@/lib/tools/fetch-meta-tags';
 
   export const maxDuration = 30;
 
@@ -70,6 +142,13 @@ export async function POST(req: Request) {
       system: SYSTEM_PROMPT,
       maxOutputTokens: MAX_TOKENS,
       messages: await convertToModelMessages(messages),
+      tools: {
+        fetchMetaTags: tool({
+          description: 'Fetch SEO meta tags (title, description, OG image) from a website URL.',
+          inputSchema: fetchMetaTagsSchema,
+          execute: fetchMetaTags,
+        }),
+      },
     });
 
     return result.toUIMessageStreamResponse();
