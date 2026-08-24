@@ -49,7 +49,10 @@ export async function POST(req: Request) {
 
   const lastMessage = messages[messages.length - 1];
   const lastText =
-    lastMessage?.parts?.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('') ?? '';
+    lastMessage?.parts
+      ?.filter((p): p is Extract<UIMessage['parts'][number], { type: 'text' }> => p.type === 'text')
+      .map((p) => p.text)
+      .join('') ?? '';
 
   const url = extractUrl(lastText);
   const testTrigger = checkTestTriggers(lastText);

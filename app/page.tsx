@@ -3,8 +3,11 @@
 
 import { useChat } from '@ai-sdk/react';
 import { useState, useRef, useEffect, useCallback } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { Avatar } from './components/Avatar';
+import { TypingDots } from './components/TypingDots';
+import { MessageBubble } from './components/MessageBubble';
+import { ChatInputForm } from './components/ChatInputForm';
+import { ErrorBanner } from './components/ErrorBanner';
 
 export default function ChatPage() {
   const [input, setInput] = useState('');
@@ -41,8 +44,7 @@ export default function ChatPage() {
     setIsPinnedToBottom(true);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSend = () => {
     if (!input.trim() || isLoading) return;
     setLastUserMessage(input);
     sendMessage({ text: input });
@@ -116,7 +118,7 @@ export default function ChatPage() {
             )}
 
             {messages.map((message) => (
-              <MessageBubble key={message.id} message={message} />
+              <MessageBubble key={message.id} message={message as never} />
             ))}
 
             {status === 'submitted' && (
@@ -128,25 +130,7 @@ export default function ChatPage() {
               </div>
             )}
 
-            {error && (
-              <div className="flex items-end gap-2 animate-message-in">
-                <Avatar role="assistant" />
-                <div className="border border-red-800 bg-red-950/30 rounded-2xl rounded-bl-sm px-4 py-3 max-w-[85%] sm:max-w-[75%]">
-                  <p className="text-xs font-medium text-red-300 mb-1">
-                    Something went wrong
-                  </p>
-                  <p className="text-xs text-red-400/80 mb-3">
-                    {parseErrorMessage(error.message)}
-                  </p>
-                  <button
-                    onClick={handleRetry}
-                    className="text-xs font-medium bg-red-900/60 hover:bg-red-900 text-red-200 px-3 py-1.5 rounded-full transition-colors"
-                  >
-                    ↻ Retry last message
-                  </button>
-                </div>
-              </div>
-            )}
+            {error && <ErrorBanner message={error.message} onRetry={handleRetry} />}
 
             <div ref={bottomRef} />
           </div>
@@ -163,241 +147,13 @@ export default function ChatPage() {
       </div>
 
       {/* Input area */}
-      <form
-        onSubmit={handleSubmit}
-        className="border-t border-gray-800 bg-gray-900 px-4 py-3 shrink-0"
-        style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
-      >
-        <div className="max-w-3xl mx-auto flex gap-2 items-end">
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                handleSubmit(e);
-              }
-            }}
-            placeholder="Type a message or paste a URL..."
-            disabled={isLoading}
-            rows={1}
-            className="flex-1 resize-none rounded-2xl border border-gray-700 bg-gray-800 px-4 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent disabled:opacity-60 max-h-32"
-          />
-          {isLoading ? (
-            <button
-              type="button"
-              onClick={() => stop()}
-              className="rounded-full bg-red-500 hover:bg-red-600 text-white w-11 h-11 shrink-0 flex items-center justify-center transition-colors"
-              aria-label="Stop generating"
-            >
-              <span className="w-3 h-3 bg-white rounded-sm" />
-            </button>
-          ) : (
-            <button
-              type="submit"
-              disabled={!input.trim()}
-              className="rounded-full bg-indigo-600 hover:bg-indigo-700 text-white w-11 h-11 shrink-0 flex items-center justify-center disabled:opacity-40 transition-colors"
-              aria-label="Send message"
-            >
-              ↑
-            </button>
-          )}
-        </div>
-      </form>
+      <ChatInputForm
+        value={input}
+        onChange={setInput}
+        onSubmit={handleSend}
+        onStop={stop}
+        isLoading={isLoading}
+      />
     </div>
   );
-}
-
-// ============================================
-// Sub-components
-// ============================================
-
-function Avatar({ role }: { role: 'user' | 'assistant' }) {
-  if (role === 'user') {
-    return (
-      <div className="w-7 h-7 rounded-full bg-gray-700 flex items-center justify-center text-xs font-semibold text-gray-200 shrink-0">
-        Me
-      </div>
-    );
-  }
-  return (
-    <div className="w-7 h-7 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white text-xs font-bold shrink-0">
-      AI
-    </div>
-  );
-}
-
-function TypingDots() {
-  return (
-    <div className="flex gap-1 items-center py-0.5">
-      <span className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce [animation-delay:-0.3s]" />
-      <span className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce [animation-delay:-0.15s]" />
-      <span className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce" />
-    </div>
-  );
-}
-
-function MessageBubble({ message }: { message: any }) {
-  const isUser = message.role === 'user';
-
-  return (
-    <div className={`flex items-end gap-2 animate-message-in ${isUser ? 'flex-row-reverse' : ''}`}>
-      <Avatar role={isUser ? 'user' : 'assistant'} />
-      <div className="flex flex-col gap-2 max-w-[85%] sm:max-w-[75%]">
-        {message.parts.map((part: any, i: number) => (
-          <MessagePart key={i} part={part} isUser={isUser} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function MessagePart({ part, isUser }: { part: any; isUser: boolean }) {
-  // ---- Text part ----
-  if (part.type === 'text') {
-    if (!part.text) return null;
-    return (
-      <div
-        className={`px-4 py-2.5 shadow-sm text-sm leading-relaxed ${
-          isUser
-            ? 'bg-indigo-600 text-white rounded-2xl rounded-br-sm whitespace-pre-wrap break-words'
-            : 'bg-gray-800 text-gray-100 border border-gray-700 rounded-2xl rounded-bl-sm'
-        }`}
-      >
-        {isUser ? (
-          part.text
-        ) : (
-          <div className="prose prose-sm prose-invert max-w-none prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{part.text}</ReactMarkdown>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  // ---- Tool part (fetchMetaTags) ----
-  if (part.type === 'tool-fetchMetaTags') {
-    return <ToolCallCard part={part} />;
-  }
-
-  return null;
-}
-
-// ============================================
-// Tool lifecycle UI — the 4 distinct states
-// ============================================
-
-function ToolCallCard({ part }: { part: any }) {
-  const state = part.state;
-
-  // ---- STATE 1: input-streaming ----
-  if (state === 'input-streaming') {
-    return (
-      <div className="border border-gray-700 bg-gray-800/50 rounded-2xl rounded-bl-sm px-4 py-3 flex items-center gap-3 animate-pulse">
-        <div className="w-8 h-8 rounded-lg bg-gray-700 flex items-center justify-center shrink-0">
-          <span className="text-gray-400 text-xs">🔍</span>
-        </div>
-        <div>
-          <p className="text-xs font-medium text-gray-300">Preparing tool call...</p>
-          <p className="text-xs text-gray-500">Reading input</p>
-        </div>
-      </div>
-    );
-  }
-
-  // ---- STATE 2: input-available ----
-  if (state === 'input-available') {
-    return (
-      <div className="border border-indigo-800 bg-indigo-950/40 rounded-2xl rounded-bl-sm px-4 py-3 flex items-center gap-3">
-        <div className="w-8 h-8 rounded-lg bg-indigo-900 flex items-center justify-center shrink-0">
-          <div className="w-3.5 h-3.5 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin" />
-        </div>
-        <div>
-          <p className="text-xs font-medium text-indigo-200">
-            Fetching meta tags for <span className="font-mono">{part.input?.url}</span>
-          </p>
-          <p className="text-xs text-indigo-400/70">Running fetchMetaTags tool...</p>
-        </div>
-      </div>
-    );
-  }
-
-  // ---- STATE 3: output-available (success) ----
-  if (state === 'output-available') {
-    return <MetaTagsResultCard result={part.output} />;
-  }
-
-  // ---- STATE 4: output-error ----
-  if (state === 'output-error') {
-    return (
-      <div className="border border-red-800 bg-red-950/30 rounded-2xl rounded-bl-sm px-4 py-3 flex items-start gap-3">
-        <div className="w-8 h-8 rounded-lg bg-red-900/60 flex items-center justify-center shrink-0">
-          <span className="text-red-300 text-sm">✕</span>
-        </div>
-        <div>
-          <p className="text-xs font-medium text-red-300">Tool call failed</p>
-          <p className="text-xs text-red-400/80 mt-0.5">{part.errorText}</p>
-        </div>
-      </div>
-    );
-  }
-
-  return null;
-}
-
-// ---- The actual "real component" result card ----
-function MetaTagsResultCard({ result }: { result: any }) {
-  if (!result) return null;
-
-  return (
-    <div className="border border-gray-700 bg-gray-800 rounded-2xl rounded-bl-sm overflow-hidden shadow-sm animate-message-in">
-      {result.ogImage && (
-        <div className="w-full h-36 bg-gray-900">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={result.ogImage}
-            alt=""
-            className="w-full h-full object-cover"
-            onError={(e) => {
-              (e.target as HTMLImageElement).style.display = 'none';
-            }}
-          />
-        </div>
-      )}
-      <div className="p-4">
-        <div className="flex items-center gap-2 mb-2">
-          {result.favicon && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={result.favicon} alt="" className="w-4 h-4 rounded-sm" />
-          )}
-          <span className="text-xs text-gray-500 truncate">{result.url}</span>
-        </div>
-        <h3 className="text-sm font-semibold text-gray-100 mb-1">
-          {result.title || <span className="text-gray-500 italic">No title found</span>}
-        </h3>
-        <p className="text-xs text-gray-400 leading-relaxed">
-          {result.description || <span className="italic">No description found</span>}
-        </p>
-      </div>
-    </div>
-  );
-}
-
-// ============================================
-// Helpers
-// ============================================
-
-// Route handler kabhi kabhi raw JSON error bhejta hai (jaise 429 rate limit) —
-// ye function usay clean, readable message mein convert karta hai
-function parseErrorMessage(raw: string | undefined): string {
-  if (!raw) return "The response failed to complete. Your message wasn't lost.";
-
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed?.error) return parsed.error;
-  } catch {
-    // JSON nahi tha, raw text hi use karo
-  }
-
-  return raw;
 }
