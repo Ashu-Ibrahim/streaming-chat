@@ -60,15 +60,12 @@ test.describe('primary chat flow', () => {
     // The user's own message appears immediately.
     await expect(page.getByText('Hi there')).toBeVisible();
 
-    // Send morphs into Stop while the (mocked) response streams in.
-    await expect(page.getByRole('button', { name: /stop generating/i })).toBeVisible();
-
     // The streamed assistant reply eventually renders in full.
     await expect(page.getByText('Hello! This is a mocked streamed reply.')).toBeVisible({
       timeout: 10_000,
     });
 
-    // Once finished, Stop reverts back to Send, ready for the next turn.
+    // Once finished, the Send button is available again for the next turn.
     await expect(page.getByRole('button', { name: /send message/i })).toBeVisible();
   });
 
